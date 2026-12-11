@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/ERAS-New/ERAS-New.iml" filepath="$PROJECT_DIR$/ERAS-New/ERAS-New.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/ERAS-New-2.iml" filepath="$PROJECT_DIR$/.idea/ERAS-New-2.iml" />
+      <module fileurl="file://$PROJECT_DIR$/ERAS-New/back_end/back_end.iml" filepath="$PROJECT_DIR$/ERAS-New/back_end/back_end.iml" />
+    </modules>
+  </component>
+</project>
