@@ -46,6 +46,10 @@ public class EmergencyQueue {
         }
     }
 
+    public void removeEmergency(int emergencyId) {
+        queue.removeIf(em -> em.getEmergencyId() == emergencyId);
+    }
+
     /**
      * Loads all pending (REQUESTED) emergencies from storage into the PriorityQueue.
      * Ensures database records are placed into the in-memory PriorityQueue.
@@ -80,6 +84,30 @@ public class EmergencyQueue {
         }
         Collections.sort(list, PRIORITY_COMPARATOR);
         return list;
+    }
+
+    /**
+     * Returns pending review requests for a specific service department sorted by priority.
+     */
+    public ArrayList<Emergency> getQueueAsSortedListByDepartment(int departmentId) {
+        ArrayList<Emergency> list = new ArrayList<>();
+        for (Emergency em : queue) {
+            if (em.getStatus() == EmergencyStatus.REQUESTED && em.getDepartmentId() == departmentId) {
+                list.add(em);
+            }
+        }
+        Collections.sort(list, PRIORITY_COMPARATOR);
+        return list;
+    }
+
+    public int getQueueSizeByDepartment(int departmentId) {
+        int count = 0;
+        for (Emergency em : queue) {
+            if (em.getStatus() == EmergencyStatus.REQUESTED && em.getDepartmentId() == departmentId) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public int getQueueSize() {

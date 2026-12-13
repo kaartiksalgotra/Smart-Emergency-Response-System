@@ -10,6 +10,7 @@ import com.emergency.enums.ResourceStatus;
 import com.emergency.storage.EmergencyStorage;
 import com.emergency.storage.ResourceStorage;
 import com.emergency.storage.AllocationStorage;
+import com.emergency.storage.DepartmentStorage;
 
 import java.util.ArrayList;
 
@@ -21,13 +22,22 @@ public class AllocationService {
     private EmergencyStorage emergencyStorage;
     private ResourceStorage resourceStorage;
     private AllocationStorage allocationStorage;
+    private DepartmentStorage departmentStorage;
 
     public AllocationService(EmergencyStorage emergencyStorage,
                              ResourceStorage resourceStorage,
                              AllocationStorage allocationStorage) {
+        this(emergencyStorage, resourceStorage, allocationStorage, new DepartmentStorage());
+    }
+
+    public AllocationService(EmergencyStorage emergencyStorage,
+                             ResourceStorage resourceStorage,
+                             AllocationStorage allocationStorage,
+                             DepartmentStorage departmentStorage) {
         this.emergencyStorage = emergencyStorage;
         this.resourceStorage = resourceStorage;
         this.allocationStorage = allocationStorage;
+        this.departmentStorage = departmentStorage != null ? departmentStorage : new DepartmentStorage();
     }
 
     public synchronized boolean allocateResource(int emergencyId) {
@@ -40,12 +50,44 @@ public class AllocationService {
             return false;
         }
 
+        if (!departmentStorage.requiresPhysicalResource(emergency.getDepartmentId())) {
+            return false;
+        }
+
         ResourceType requiredType = getRequiredResourceType(emergency.getEmergencyType());
         if (requiredType == null) return false;
 
-        ArrayList<Resource> resources = resourceStorage.getAvailableResources();
+        ArrayList<Resource> resources = resourceStorage.getAvailableResourcesByDepartment(emergency.getDepartmentId());
         for (Resource resource : resources) {
-            if (resource.getResourceType() == requiredType) {
+            if (resource.getResourceType() == requiredType
+                    && resource.getDepartmentId() == emergency.getDepartmentId()) {
+                assignResource(emergency, resource);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public synchronized boolean allocateResource(int emergencyId, int adminDepartmentId) {
+        Emergency emergency = emergencyStorage.findEmergencyByIdAndDepartment(emergencyId, adminDepartmentId);
+        if (emergency == null || emergency.getStatus() != EmergencyStatus.ACCEPTED) {
+            return false;
+        }
+
+        if (hasActiveAllocation(emergencyId)) {
+            return false;
+        }
+
+        if (!departmentStorage.requiresPhysicalResource(adminDepartmentId)) {
+            return false;
+        }
+
+        ResourceType requiredType = getRequiredResourceType(emergency.getEmergencyType());
+        if (requiredType == null) return false;
+
+        ArrayList<Resource> resources = resourceStorage.getAvailableResourcesByDepartment(adminDepartmentId);
+        for (Resource resource : resources) {
+            if (resource.getResourceType() == requiredType && resource.getDepartmentId() == adminDepartmentId) {
                 assignResource(emergency, resource);
                 return true;
             }
@@ -60,10 +102,31 @@ public class AllocationService {
         if (emergency == null || resource == null) return false;
         if (emergency.getStatus() != EmergencyStatus.ACCEPTED) return false;
         if (resource.getResourceStatus() != ResourceStatus.AVAILABLE) return false;
+        if (resource.getDepartmentId() != emergency.getDepartmentId()) return false;
         if (hasActiveAllocation(emergencyId)) return false;
+        if (!departmentStorage.requiresPhysicalResource(emergency.getDepartmentId())) return false;
 
         ResourceType requiredType = getRequiredResourceType(emergency.getEmergencyType());
-        if (resource.getResourceType() != requiredType && emergency.getEmergencyType() != EmergencyType.OTHER) {
+        if (requiredType == null || resource.getResourceType() != requiredType) {
+            return false;
+        }
+
+        assignResource(emergency, resource);
+        return true;
+    }
+
+    public synchronized boolean manualAllocation(int emergencyId, int resourceId, int adminDepartmentId) {
+        Emergency emergency = emergencyStorage.findEmergencyByIdAndDepartment(emergencyId, adminDepartmentId);
+        Resource resource = resourceStorage.findResourceByIdAndDepartment(resourceId, adminDepartmentId);
+
+        if (emergency == null || resource == null) return false;
+        if (emergency.getStatus() != EmergencyStatus.ACCEPTED) return false;
+        if (resource.getResourceStatus() != ResourceStatus.AVAILABLE) return false;
+        if (hasActiveAllocation(emergencyId)) return false;
+        if (!departmentStorage.requiresPhysicalResource(adminDepartmentId)) return false;
+
+        ResourceType requiredType = getRequiredResourceType(emergency.getEmergencyType());
+        if (requiredType == null || resource.getResourceType() != requiredType) {
             return false;
         }
 
@@ -92,10 +155,7 @@ public class AllocationService {
     }
 
     public ResourceType getRequiredResourceType(EmergencyType emergencyType) {
-        if (emergencyType == EmergencyType.MEDICAL) return ResourceType.AMBULANCE;
-        if (emergencyType == EmergencyType.FIRE) return ResourceType.FIRE_TRUCK;
-        if (emergencyType == EmergencyType.RESCUE) return ResourceType.RESCUE_TEAM;
-        return ResourceType.RESCUE_TEAM; // default for other
+        return departmentStorage.getRequiredResourceTypeForEmergency(emergencyType);
     }
 
     public synchronized boolean releaseResource(int emergencyId) {
@@ -115,6 +175,17 @@ public class AllocationService {
         return false;
     }
 
+    public synchronized boolean releaseResource(int emergencyId, int adminDepartmentId) {
+        Emergency emergency = emergencyStorage.findEmergencyByIdAndDepartment(emergencyId, adminDepartmentId);
+        if (emergency == null) {
+            return false;
+        }
+        return releaseResource(emergencyId);
+    }
+
     public ArrayList<Allocation> getAllAllocations() { return allocationStorage.getAllAllocations(); }
     public ArrayList<Allocation> getActiveAllocations() { return allocationStorage.getActiveAllocations(); }
+    public ArrayList<Allocation> getActiveAllocationsByDepartment(int departmentId) {
+        return allocationStorage.getActiveAllocationsByDepartment(departmentId, emergencyStorage);
+    }
 }

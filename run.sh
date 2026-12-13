@@ -15,7 +15,7 @@ elif java -version &>/dev/null; then
     JAVA_CMD="java"
 else
     # Check standard macOS JVM directories
-    for jvm in /Library/Java/JavaVirtualMachines/*/Contents/Home/bin/java; do
+    for jvm in /Library/Java/JavaVirtualMachines/*/Contents/Home/bin/java "$HOME"/Library/Java/JavaVirtualMachines/*/Contents/Home/bin/java; do
         if [ -x "$jvm" ]; then
             JAVA_CMD="$jvm"
             break
@@ -28,6 +28,6 @@ if [ -z "$JAVA_CMD" ]; then
     exit 1
 fi
 
-CLASSPATH="out/production/Smart-Emergency-Response-System:lib/mysql-connector-j-26.10.0.jar:lib/mysql-connector-j.jar"
+CLASSPATH="out/production/Smart-Emergency-Response-System:lib/mysql-connector-j-26.10.0.jar"
 
 "$JAVA_CMD" -cp "$CLASSPATH" com.emergency.Main "$@"

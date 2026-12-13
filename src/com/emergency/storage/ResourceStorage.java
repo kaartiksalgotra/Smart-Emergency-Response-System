@@ -25,9 +25,15 @@ import java.util.List;
 public final class ResourceStorage {
 
     private final List<Resource> memoryResources = Collections.synchronizedList(new ArrayList<>());
+    private final DepartmentStorage departmentStorage;
     private int nextResourceId = 1;
 
     public ResourceStorage() {
+        this(new DepartmentStorage());
+    }
+
+    public ResourceStorage(DepartmentStorage departmentStorage) {
+        this.departmentStorage = departmentStorage != null ? departmentStorage : new DepartmentStorage();
         if (DatabaseConnection.isAvailable()) {
             seedDefaultResources();
         } else {
@@ -37,18 +43,25 @@ public final class ResourceStorage {
 
     private void seedMemoryResources() {
         if (memoryResources.isEmpty()) {
-            memoryResources.add(new Ambulance(1, "City Ambulance Alpha", ResourceStatus.AVAILABLE, "108-1001",
-                    "City Center Hospital", 2));
-            memoryResources.add(new Ambulance(2, "Metro Ambulance Beta", ResourceStatus.AVAILABLE, "108-1002",
-                    "Northside Medical Center", 2));
-            memoryResources.add(new FireTruck(3, "Fire Engine 101", ResourceStatus.AVAILABLE, "101-2001",
-                    "Downtown Fire Station", 5000));
-            memoryResources.add(new FireTruck(4, "Heavy Water Tender 102", ResourceStatus.AVAILABLE, "101-2002",
-                    "East District Fire Post", 8000));
-            memoryResources.add(new RescueTeam(5, "Disaster Response Squad 1", ResourceStatus.AVAILABLE, "112-3001",
-                    "Central Emergency Hub", 8));
-            memoryResources.add(new RescueTeam(6, "Rapid Rescue Unit 2", ResourceStatus.AVAILABLE, "112-3002",
-                    "South Rescue Station", 6));
+            Resource r1 = new Ambulance(1, "City Ambulance Alpha", ResourceStatus.AVAILABLE, "108-1001", "City Center Hospital", 2);
+            r1.setDepartmentId(DepartmentStorage.DEPT_AMBULANCE);
+            Resource r2 = new Ambulance(2, "Metro Ambulance Beta", ResourceStatus.AVAILABLE, "108-1002", "Northside Medical Center", 2);
+            r2.setDepartmentId(DepartmentStorage.DEPT_AMBULANCE);
+            Resource r3 = new FireTruck(3, "Fire Engine 101", ResourceStatus.AVAILABLE, "101-2001", "Downtown Fire Station", 5000);
+            r3.setDepartmentId(DepartmentStorage.DEPT_FIRE);
+            Resource r4 = new FireTruck(4, "Heavy Water Tender 102", ResourceStatus.AVAILABLE, "101-2002", "East District Fire Post", 8000);
+            r4.setDepartmentId(DepartmentStorage.DEPT_FIRE);
+            Resource r5 = new RescueTeam(5, "Disaster Response Squad 1", ResourceStatus.AVAILABLE, "112-3001", "Central Emergency Hub", 8);
+            r5.setDepartmentId(DepartmentStorage.DEPT_RESCUE);
+            Resource r6 = new RescueTeam(6, "Rapid Rescue Unit 2", ResourceStatus.AVAILABLE, "112-3002", "South Rescue Station", 6);
+            r6.setDepartmentId(DepartmentStorage.DEPT_RESCUE);
+
+            memoryResources.add(r1);
+            memoryResources.add(r2);
+            memoryResources.add(r3);
+            memoryResources.add(r4);
+            memoryResources.add(r5);
+            memoryResources.add(r6);
             nextResourceId = 7;
         }
     }
@@ -101,6 +114,9 @@ public final class ResourceStorage {
         if (resource.getResourceId() <= 0) {
             resource.setResourceId(generateResourceId());
         }
+        if (resource.getDepartmentId() <= 0) {
+            resource.setDepartmentId(departmentStorage.getDepartmentIdForResourceType(resource.getResourceType()));
+        }
 
         synchronized (memoryResources) {
             boolean exists = false;
@@ -119,7 +135,7 @@ public final class ResourceStorage {
         if (DatabaseConnection.isAvailable()) {
             String sql = "INSERT INTO resources (resource_name, resource_type, resource_status, contact_number, location, "
                     +
-                    "patient_capacity, water_capacity, team_members) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+                    "patient_capacity, water_capacity, team_members, department_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
 
@@ -146,6 +162,11 @@ public final class ResourceStorage {
                     ps.setNull(7, Types.INTEGER);
                     ps.setNull(8, Types.INTEGER);
                 }
+                if (resource.getDepartmentId() > 0) {
+                    ps.setInt(9, resource.getDepartmentId());
+                } else {
+                    ps.setNull(9, Types.INTEGER);
+                }
 
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
@@ -162,8 +183,7 @@ public final class ResourceStorage {
     public Resource findResourceById(int resourceId) {
         if (DatabaseConnection.isAvailable()) {
             String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
-                    +
-                    "patient_capacity, water_capacity, team_members FROM resources WHERE resource_id = ?";
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources WHERE resource_id = ?";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setInt(1, resourceId);
@@ -172,6 +192,7 @@ public final class ResourceStorage {
                         return mapResultSetToResource(rs);
                     }
                 }
+                return null;
             } catch (SQLException ignored) {
             }
         }
@@ -185,20 +206,46 @@ public final class ResourceStorage {
         return null;
     }
 
+    public Resource findResourceByIdAndDepartment(int resourceId, int departmentId) {
+        if (departmentId <= 0) return null;
+        if (DatabaseConnection.isAvailable()) {
+            String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources WHERE resource_id = ? AND department_id = ?";
+            try (Connection conn = DatabaseConnection.getConnection();
+                    PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, resourceId);
+                ps.setInt(2, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return mapResultSetToResource(rs);
+                    }
+                }
+                return null;
+            } catch (SQLException ignored) {
+            }
+        }
+
+        synchronized (memoryResources) {
+            for (Resource r : memoryResources) {
+                if (r.getResourceId() == resourceId && r.getDepartmentId() == departmentId)
+                    return r;
+            }
+        }
+        return null;
+    }
+
     public ArrayList<Resource> getAllResources() {
         if (DatabaseConnection.isAvailable()) {
             ArrayList<Resource> list = new ArrayList<>();
             String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
-                    +
-                    "patient_capacity, water_capacity, team_members FROM resources ORDER BY resource_id ASC";
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources ORDER BY resource_id ASC";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql);
                     ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapResultSetToResource(rs));
                 }
-                if (!list.isEmpty())
-                    return list;
+                return list;
             } catch (SQLException ignored) {
             }
         }
@@ -208,20 +255,48 @@ public final class ResourceStorage {
         }
     }
 
+    public ArrayList<Resource> getResourcesByDepartment(int departmentId) {
+        if (departmentId <= 0) return new ArrayList<>();
+        if (DatabaseConnection.isAvailable()) {
+            ArrayList<Resource> list = new ArrayList<>();
+            String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources WHERE department_id = ? ORDER BY resource_id ASC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                    PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        list.add(mapResultSetToResource(rs));
+                    }
+                }
+                return list;
+            } catch (SQLException ignored) {
+            }
+        }
+
+        ArrayList<Resource> list = new ArrayList<>();
+        synchronized (memoryResources) {
+            for (Resource r : memoryResources) {
+                if (r.getDepartmentId() == departmentId) {
+                    list.add(r);
+                }
+            }
+        }
+        return list;
+    }
+
     public ArrayList<Resource> getAvailableResources() {
         if (DatabaseConnection.isAvailable()) {
             ArrayList<Resource> list = new ArrayList<>();
             String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
-                    +
-                    "patient_capacity, water_capacity, team_members FROM resources WHERE resource_status = 'AVAILABLE' ORDER BY resource_id ASC";
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources WHERE resource_status = 'AVAILABLE' ORDER BY resource_id ASC";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql);
                     ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapResultSetToResource(rs));
                 }
-                if (!list.isEmpty())
-                    return list;
+                return list;
             } catch (SQLException ignored) {
             }
         }
@@ -237,9 +312,44 @@ public final class ResourceStorage {
         return available;
     }
 
+    public ArrayList<Resource> getAvailableResourcesByDepartment(int departmentId) {
+        if (departmentId <= 0) return new ArrayList<>();
+        if (DatabaseConnection.isAvailable()) {
+            ArrayList<Resource> list = new ArrayList<>();
+            String sql = "SELECT resource_id, resource_name, resource_type, resource_status, contact_number, location, "
+                    + "patient_capacity, water_capacity, team_members, department_id FROM resources "
+                    + "WHERE resource_status = 'AVAILABLE' AND department_id = ? ORDER BY resource_id ASC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                    PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        list.add(mapResultSetToResource(rs));
+                    }
+                }
+                return list;
+            } catch (SQLException ignored) {
+            }
+        }
+
+        ArrayList<Resource> available = new ArrayList<>();
+        synchronized (memoryResources) {
+            for (Resource r : memoryResources) {
+                if (r.getResourceStatus() == ResourceStatus.AVAILABLE && r.getDepartmentId() == departmentId) {
+                    available.add(r);
+                }
+            }
+        }
+        return available;
+    }
+
     public synchronized boolean updateResource(Resource updatedResource) {
         if (updatedResource == null)
             return false;
+
+        if (updatedResource.getDepartmentId() <= 0) {
+            updatedResource.setDepartmentId(departmentStorage.getDepartmentIdForResourceType(updatedResource.getResourceType()));
+        }
 
         boolean updatedInMemory = false;
         synchronized (memoryResources) {
@@ -255,7 +365,7 @@ public final class ResourceStorage {
         if (DatabaseConnection.isAvailable()) {
             String sql = "UPDATE resources SET resource_name = ?, resource_type = ?, resource_status = ?, contact_number = ?, "
                     +
-                    "location = ?, patient_capacity = ?, water_capacity = ?, team_members = ? WHERE resource_id = ?";
+                    "location = ?, patient_capacity = ?, water_capacity = ?, team_members = ?, department_id = ? WHERE resource_id = ?";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql)) {
 
@@ -283,7 +393,12 @@ public final class ResourceStorage {
                     ps.setNull(8, Types.INTEGER);
                 }
 
-                ps.setInt(9, updatedResource.getResourceId());
+                if (updatedResource.getDepartmentId() > 0) {
+                    ps.setInt(9, updatedResource.getDepartmentId());
+                } else {
+                    ps.setNull(9, Types.INTEGER);
+                }
+                ps.setInt(10, updatedResource.getResourceId());
                 return ps.executeUpdate() > 0;
             } catch (SQLException ignored) {
             }
@@ -318,16 +433,23 @@ public final class ResourceStorage {
         ResourceStatus status = ResourceStatus.valueOf(statusStr);
         String contact = rs.getString("contact_number");
         String location = rs.getString("location");
+        int deptId = rs.getInt("department_id");
+        if (deptId <= 0) {
+            deptId = departmentStorage.getDepartmentIdForResourceType(type);
+        }
 
+        Resource res;
         if (type == ResourceType.AMBULANCE) {
             int capacity = rs.getInt("patient_capacity");
-            return new Ambulance(id, name, status, contact, location, capacity);
+            res = new Ambulance(id, name, status, contact, location, capacity);
         } else if (type == ResourceType.FIRE_TRUCK) {
             int water = rs.getInt("water_capacity");
-            return new FireTruck(id, name, status, contact, location, water);
+            res = new FireTruck(id, name, status, contact, location, water);
         } else {
             int members = rs.getInt("team_members");
-            return new RescueTeam(id, name, status, contact, location, members);
+            res = new RescueTeam(id, name, status, contact, location, members);
         }
+        res.setDepartmentId(deptId);
+        return res;
     }
 }

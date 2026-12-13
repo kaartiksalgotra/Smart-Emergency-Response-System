@@ -11,6 +11,7 @@ public abstract class Resource {
     private ResourceStatus resourceStatus;
     private String contactNumber;
     private String location;
+    private int departmentId;
 
     public Resource(int resourceId, String resourceName,
             ResourceType resourceType, ResourceStatus resourceStatus,
@@ -22,6 +23,7 @@ public abstract class Resource {
         this.resourceStatus = resourceStatus;
         this.contactNumber = contactNumber;
         this.location = location;
+        this.departmentId = 0;
     }
 
     public int getResourceId() {
@@ -70,6 +72,14 @@ public abstract class Resource {
 
     public void setLocation(String location) {
         this.location = location;
+    }
+
+    public int getDepartmentId() {
+        return departmentId;
+    }
+
+    public void setDepartmentId(int departmentId) {
+        this.departmentId = departmentId;
     }
 
     public abstract String getResourceDetails();

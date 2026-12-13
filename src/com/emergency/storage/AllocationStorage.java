@@ -1,6 +1,7 @@
 package com.emergency.storage;
 
 import com.emergency.model.Allocation;
+import com.emergency.model.Emergency;
 import com.emergency.util.DatabaseConnection;
 
 import java.sql.Connection;
@@ -209,6 +210,42 @@ public class AllocationStorage {
             for (Allocation a : memoryAllocations) {
                 if (a.isActive()) {
                     list.add(a);
+                }
+            }
+        }
+        return list;
+    }
+
+    public ArrayList<Allocation> getActiveAllocationsByDepartment(int departmentId, EmergencyStorage emergencyStorage) {
+        if (departmentId <= 0) return new ArrayList<>();
+
+        if (DatabaseConnection.isAvailable()) {
+            ArrayList<Allocation> list = new ArrayList<>();
+            String sql = "SELECT a.allocation_id, a.emergency_id, a.resource_id, a.assigned_at, a.released_at, a.active " +
+                         "FROM allocations a " +
+                         "INNER JOIN emergencies e ON a.emergency_id = e.emergency_id " +
+                         "WHERE a.active = 1 AND e.department_id = ? " +
+                         "ORDER BY a.allocation_id DESC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        list.add(mapResultSetToAllocation(rs));
+                    }
+                }
+                return list;
+            } catch (SQLException ignored) {}
+        }
+
+        ArrayList<Allocation> list = new ArrayList<>();
+        synchronized (memoryAllocations) {
+            for (Allocation a : memoryAllocations) {
+                if (a.isActive() && emergencyStorage != null) {
+                    Emergency em = emergencyStorage.findEmergencyById(a.getEmergencyId());
+                    if (em != null && em.getDepartmentId() == departmentId) {
+                        list.add(a);
+                    }
                 }
             }
         }

@@ -29,6 +29,9 @@ public class AuthenticationService {
     public User login(String identifier, String password, UserRole selectedRole) {
         User user = login(identifier, password);
         if (user != null && user.getRole() == selectedRole) {
+            if (user.getRole() == UserRole.ADMIN && user.getDepartmentId() <= 0) {
+                return null;
+            }
             return user;
         }
         return null;
@@ -56,9 +59,13 @@ public class AuthenticationService {
         }
 
         if (user.getRole() != selectedRole) {
-            String actRole = (user.getRole() == UserRole.ADMIN) ? "Admin" : "Citizen/User";
-            String selRole = (selectedRole == UserRole.ADMIN) ? "Admin" : "Citizen/User";
+            String actRole = (user.getRole() == UserRole.ADMIN) ? "Administrator" : "Citizen";
+            String selRole = (selectedRole == UserRole.ADMIN) ? "Administrator" : "Citizen";
             return "Role mismatch: This account is registered as " + actRole + ", not " + selRole + ".";
+        }
+
+        if (user.getRole() == UserRole.ADMIN && user.getDepartmentId() <= 0) {
+            return "Administrator account has no service department assigned. Please contact system support.";
         }
 
         return null; // All valid

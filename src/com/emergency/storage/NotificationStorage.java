@@ -122,7 +122,7 @@ public class NotificationStorage {
                         list.add(mapResultSetToNotification(rs));
                     }
                 }
-                if (!list.isEmpty()) return list;
+                return list;
             } catch (SQLException ignored) {}
         }
 
@@ -170,7 +170,7 @@ public class NotificationStorage {
                         list.add(mapResultSetToNotification(rs));
                     }
                 }
-                if (!list.isEmpty()) return list;
+                return list;
             } catch (SQLException ignored) {}
         }
 
@@ -183,6 +183,29 @@ public class NotificationStorage {
             }
         }
         return list;
+    }
+
+    public synchronized int markAllNotificationsAsRead(int userId) {
+        int count = 0;
+        synchronized (memoryNotifications) {
+            for (Notification n : memoryNotifications) {
+                if (n.getUserId() == userId && !n.isRead()) {
+                    n.markAsRead();
+                    count++;
+                }
+            }
+        }
+
+        if (DatabaseConnection.isAvailable()) {
+            String sql = "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, userId);
+                return ps.executeUpdate();
+            } catch (SQLException ignored) {}
+        }
+
+        return count;
     }
 
     public synchronized boolean markNotificationAsRead(int notificationId, int userId) {

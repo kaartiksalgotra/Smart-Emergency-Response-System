@@ -126,7 +126,7 @@ public final class DepartmentStorage {
                 }
                 ps.executeBatch();
             }
-
+            
             try (PreparedStatement psMap = conn.prepareStatement(insertMapSql)) {
                 for (EmergencyType type : EmergencyType.values()) {
                     Integer deptId = memoryEmergencyDeptMap.get(type);

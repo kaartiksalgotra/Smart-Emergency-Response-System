@@ -129,6 +129,16 @@ public class DatabaseConnection {
 
     private static void ensureSchema(Connection conn) {
         try (Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE IF NOT EXISTS service_departments (" +
+                    "department_id INT NOT NULL AUTO_INCREMENT, " +
+                    "department_code VARCHAR(30) NOT NULL, " +
+                    "department_name VARCHAR(100) NOT NULL, " +
+                    "description VARCHAR(255) DEFAULT NULL, " +
+                    "requires_resource TINYINT(1) NOT NULL DEFAULT 1, " +
+                    "PRIMARY KEY (department_id), " +
+                    "UNIQUE KEY uk_department_code (department_code)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
             st.execute("CREATE TABLE IF NOT EXISTS users (" +
                     "user_id INT NOT NULL AUTO_INCREMENT, " +
                     "user_code VARCHAR(30) NOT NULL, " +
@@ -144,20 +154,48 @@ public class DatabaseConnection {
                     "UNIQUE KEY (email)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
+            st.execute("CREATE TABLE IF NOT EXISTS admin_service_assignments (" +
+                    "assignment_id INT NOT NULL AUTO_INCREMENT, " +
+                    "user_id INT NOT NULL, " +
+                    "department_id INT NOT NULL, " +
+                    "assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+                    "PRIMARY KEY (assignment_id), " +
+                    "UNIQUE KEY uk_admin_user (user_id), " +
+                    "KEY idx_asa_department (department_id), " +
+                    "CONSTRAINT fk_asa_user FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE CASCADE, " +
+                    "CONSTRAINT fk_asa_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+            st.execute("CREATE TABLE IF NOT EXISTS emergency_department_mapping (" +
+                    "mapping_id INT NOT NULL AUTO_INCREMENT, " +
+                    "emergency_type VARCHAR(30) NOT NULL, " +
+                    "department_id INT NOT NULL, " +
+                    "required_resource_type VARCHAR(30) DEFAULT NULL, " +
+                    "PRIMARY KEY (mapping_id), " +
+                    "UNIQUE KEY uk_mapping_emergency_type (emergency_type), " +
+                    "KEY idx_edm_department (department_id), " +
+                    "CONSTRAINT fk_edm_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)" +
+                    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
             st.execute("CREATE TABLE IF NOT EXISTS emergencies (" +
                     "emergency_id INT NOT NULL AUTO_INCREMENT, " +
                     "user_id INT NOT NULL, " +
+                    "department_id INT DEFAULT NULL, " +
                     "emergency_type VARCHAR(30) NOT NULL, " +
                     "priority VARCHAR(20) NOT NULL, " +
                     "location VARCHAR(255) NOT NULL, " +
                     "description TEXT NOT NULL, " +
                     "affected_people INT NOT NULL, " +
                     "status VARCHAR(30) NOT NULL, " +
+                    "cancellation_reason VARCHAR(500) DEFAULT NULL, " +
+                    "cancelled_at DATETIME DEFAULT NULL, " +
                     "created_at DATETIME NOT NULL, " +
                     "updated_at DATETIME NOT NULL, " +
                     "PRIMARY KEY (emergency_id), " +
                     "KEY (user_id), " +
-                    "CONSTRAINT fk_emergencies_user FOREIGN KEY (user_id) REFERENCES users (user_id)" +
+                    "KEY idx_emergencies_department (department_id), " +
+                    "CONSTRAINT fk_emergencies_user FOREIGN KEY (user_id) REFERENCES users (user_id), " +
+                    "CONSTRAINT fk_emergencies_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 
             st.execute("CREATE TABLE IF NOT EXISTS resources (" +
@@ -170,8 +208,85 @@ public class DatabaseConnection {
                     "patient_capacity INT DEFAULT NULL, " +
                     "water_capacity INT DEFAULT NULL, " +
                     "team_members INT DEFAULT NULL, " +
-                    "PRIMARY KEY (resource_id)" +
+                    "department_id INT DEFAULT NULL, " +
+                    "PRIMARY KEY (resource_id), " +
+                    "KEY idx_resources_department (department_id), " +
+                    "CONSTRAINT fk_resources_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)" +
                     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+            // Safely add requires_resource column if service_departments existed before this update
+            if (!columnExists(conn, "service_departments", "requires_resource")) {
+                st.execute("ALTER TABLE service_departments ADD COLUMN requires_resource TINYINT(1) NOT NULL DEFAULT 1");
+            }
+            // Allow NULL required_resource_type for assistance-based services
+            if (isColumnNotNullable(conn, "emergency_department_mapping", "required_resource_type")) {
+                st.execute("ALTER TABLE emergency_department_mapping MODIFY COLUMN required_resource_type VARCHAR(30) DEFAULT NULL");
+            }
+
+            // Seed initial departments and routing mappings if missing
+            st.executeUpdate("INSERT IGNORE INTO service_departments (department_id, department_code, department_name, description, requires_resource) VALUES " +
+                    "(1, 'AMBULANCE_SERVICE', 'Hospital / Ambulance Service', 'Handles medical emergencies and ambulance dispatch', 1), " +
+                    "(2, 'FIRE_DEPARTMENT', 'Fire Department', 'Handles fire emergencies and fire truck dispatch', 1), " +
+                    "(3, 'RESCUE_TEAM', 'Rescue Team', 'Handles rescue operations, disasters, and general emergencies', 1), " +
+                    "(4, 'POLICE_DEPARTMENT', 'Police Department', 'Handles police assistance and law enforcement requests', 0), " +
+                    "(5, 'WOMEN_HELPLINE', 'Women Helpline', 'Handles confidential women safety and helpline assistance requests', 0), " +
+                    "(6, 'SENIOR_CITIZEN_HELPLINE', 'Senior Citizen Helpline', 'Handles senior citizen assistance and welfare emergency requests', 0)");
+
+            st.executeUpdate("UPDATE service_departments SET requires_resource = 0 WHERE department_id IN (4, 5, 6)");
+
+            st.executeUpdate("INSERT IGNORE INTO emergency_department_mapping (emergency_type, department_id, required_resource_type) VALUES " +
+                    "('MEDICAL', 1, 'AMBULANCE'), " +
+                    "('FIRE', 2, 'FIRE_TRUCK'), " +
+                    "('RESCUE', 3, 'RESCUE_TEAM'), " +
+                    "('OTHER', 3, 'RESCUE_TEAM'), " +
+                    "('POLICE', 4, NULL), " +
+                    "('WOMEN_HELPLINE', 5, NULL), " +
+                    "('SENIOR_CITIZEN_HELPLINE', 6, NULL)");
+
+            // Safely migrate existing emergencies and resources tables if created before department_id existed
+            if (!columnExists(conn, "emergencies", "department_id")) {
+                st.execute("ALTER TABLE emergencies ADD COLUMN department_id INT DEFAULT NULL AFTER user_id");
+            }
+            if (!indexExists(conn, "emergencies", "idx_emergencies_department")) {
+                st.execute("ALTER TABLE emergencies ADD INDEX idx_emergencies_department (department_id)");
+            }
+            if (!constraintExists(conn, "emergencies", "fk_emergencies_department")) {
+                st.execute("ALTER TABLE emergencies ADD CONSTRAINT fk_emergencies_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)");
+            }
+            if (!columnExists(conn, "emergencies", "cancellation_reason")) {
+                st.execute("ALTER TABLE emergencies ADD COLUMN cancellation_reason VARCHAR(500) DEFAULT NULL AFTER status");
+            }
+            if (!columnExists(conn, "emergencies", "cancelled_at")) {
+                st.execute("ALTER TABLE emergencies ADD COLUMN cancelled_at DATETIME DEFAULT NULL AFTER cancellation_reason");
+            }
+
+            if (!columnExists(conn, "resources", "department_id")) {
+                st.execute("ALTER TABLE resources ADD COLUMN department_id INT DEFAULT NULL");
+            }
+            if (!indexExists(conn, "resources", "idx_resources_department")) {
+                st.execute("ALTER TABLE resources ADD INDEX idx_resources_department (department_id)");
+            }
+            if (!constraintExists(conn, "resources", "fk_resources_department")) {
+                st.execute("ALTER TABLE resources ADD CONSTRAINT fk_resources_department FOREIGN KEY (department_id) REFERENCES service_departments (department_id)");
+            }
+
+            // Backfill department_id on existing emergencies and resources if null
+            st.executeUpdate("UPDATE emergencies e " +
+                    "INNER JOIN emergency_department_mapping m ON e.emergency_type = m.emergency_type " +
+                    "SET e.department_id = m.department_id " +
+                    "WHERE e.department_id IS NULL OR e.department_id = 0");
+
+            st.executeUpdate("UPDATE resources SET department_id = CASE resource_type " +
+                    "WHEN 'AMBULANCE' THEN 1 " +
+                    "WHEN 'FIRE_TRUCK' THEN 2 " +
+                    "WHEN 'RESCUE_TEAM' THEN 3 " +
+                    "ELSE 3 END " +
+                    "WHERE department_id IS NULL OR department_id = 0");
+
+            // Ensure existing ADMIN users without a department assignment get linked to default department (1)
+            st.executeUpdate("INSERT IGNORE INTO admin_service_assignments (user_id, department_id, assigned_at) " +
+                    "SELECT user_id, 1, NOW() FROM users WHERE role = 'ADMIN' " +
+                    "AND user_id NOT IN (SELECT user_id FROM admin_service_assignments)");
 
             st.execute("CREATE TABLE IF NOT EXISTS allocations (" +
                     "allocation_id INT NOT NULL AUTO_INCREMENT, " +
@@ -224,6 +339,54 @@ public class DatabaseConnection {
                     "AND h1.new_status = h2.new_status " +
                     "AND h1.history_id > h2.history_id");
         } catch (SQLException ignored) {
+        }
+    }
+
+    private static boolean columnExists(Connection conn, String tableName, String columnName) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS " +
+                     "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?";
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            ps.setString(2, columnName);
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    private static boolean isColumnNotNullable(Connection conn, String tableName, String columnName) throws SQLException {
+        String sql = "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS " +
+                     "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?";
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            ps.setString(2, columnName);
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                return rs.next() && "NO".equalsIgnoreCase(rs.getString("IS_NULLABLE"));
+            }
+        }
+    }
+
+    private static boolean indexExists(Connection conn, String tableName, String indexName) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS " +
+                     "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?";
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            ps.setString(2, indexName);
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    private static boolean constraintExists(Connection conn, String tableName, String constraintName) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS " +
+                     "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ?";
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            ps.setString(2, constraintName);
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
         }
     }
 }

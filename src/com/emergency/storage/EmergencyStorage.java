@@ -11,7 +11,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -22,6 +21,10 @@ import java.util.List;
  * Storage class for managing Emergencies and Status History via MySQL JDBC with in-memory fallback.
  */
 public class EmergencyStorage {
+
+    private static final String EMERGENCY_COLUMNS =
+            "emergency_id, user_id, department_id, emergency_type, priority, location, description, " +
+            "affected_people, status, cancellation_reason, cancelled_at, created_at, updated_at";
 
     private final List<Emergency> memoryEmergencies = Collections.synchronizedList(new ArrayList<>());
     private final List<EmergencyStatusHistory> memoryHistory = Collections.synchronizedList(new ArrayList<>());
@@ -89,19 +92,34 @@ public class EmergencyStorage {
                     psDel.executeUpdate();
                 } catch (SQLException ignored) {}
 
-                String sql = "INSERT INTO emergencies (emergency_id, user_id, emergency_type, priority, location, description, affected_people, status, created_at, updated_at) " +
-                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                String sql = "INSERT INTO emergencies (emergency_id, user_id, department_id, emergency_type, priority, location, description, affected_people, status, cancellation_reason, cancelled_at, created_at, updated_at) " +
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     ps.setInt(1, emergency.getEmergencyId());
                     ps.setInt(2, emergency.getUserId());
-                    ps.setString(3, emergency.getEmergencyType().name());
-                    ps.setString(4, emergency.getPriority().name());
-                    ps.setString(5, emergency.getLocation());
-                    ps.setString(6, emergency.getDescription());
-                    ps.setInt(7, emergency.getAffectedPeople());
-                    ps.setString(8, emergency.getStatus().name());
-                    ps.setTimestamp(9, Timestamp.valueOf(emergency.getCreatedAt()));
-                    ps.setTimestamp(10, Timestamp.valueOf(emergency.getUpdatedAt()));
+                    if (emergency.getDepartmentId() > 0) {
+                        ps.setInt(3, emergency.getDepartmentId());
+                    } else {
+                        ps.setNull(3, java.sql.Types.INTEGER);
+                    }
+                    ps.setString(4, emergency.getEmergencyType().name());
+                    ps.setString(5, emergency.getPriority().name());
+                    ps.setString(6, emergency.getLocation());
+                    ps.setString(7, emergency.getDescription());
+                    ps.setInt(8, emergency.getAffectedPeople());
+                    ps.setString(9, emergency.getStatus().name());
+                    if (emergency.getCancellationReason() != null) {
+                        ps.setString(10, emergency.getCancellationReason());
+                    } else {
+                        ps.setNull(10, java.sql.Types.VARCHAR);
+                    }
+                    if (emergency.getCancelledAt() != null) {
+                        ps.setTimestamp(11, Timestamp.valueOf(emergency.getCancelledAt()));
+                    } else {
+                        ps.setNull(11, java.sql.Types.TIMESTAMP);
+                    }
+                    ps.setTimestamp(12, Timestamp.valueOf(emergency.getCreatedAt()));
+                    ps.setTimestamp(13, Timestamp.valueOf(emergency.getUpdatedAt()));
 
                     ps.executeUpdate();
                 }
@@ -113,8 +131,7 @@ public class EmergencyStorage {
 
     public Emergency findEmergencyById(int emergencyId) {
         if (DatabaseConnection.isAvailable()) {
-            String sql = "SELECT emergency_id, user_id, emergency_type, priority, location, description, affected_people, status, created_at, updated_at " +
-                         "FROM emergencies WHERE emergency_id = ?";
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies WHERE emergency_id = ?";
             try (Connection conn = DatabaseConnection.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setInt(1, emergencyId);
@@ -123,15 +140,41 @@ public class EmergencyStorage {
                         return mapResultSetToEmergency(rs);
                     }
                 }
+                return null;
             } catch (SQLException ignored) {}
         }
 
         synchronized (memoryEmergencies) {
             for (Emergency em : memoryEmergencies) {
                 if (em.getEmergencyId() == emergencyId) {
-                    return new Emergency(em.getEmergencyId(), em.getUserId(), em.getEmergencyType(),
-                            em.getPriority(), em.getLocation(), em.getDescription(), em.getAffectedPeople(),
-                            em.getStatus(), em.getCreatedAt(), em.getUpdatedAt());
+                    return copyEmergency(em);
+                }
+            }
+        }
+        return null;
+    }
+
+    public Emergency findEmergencyByIdAndDepartment(int emergencyId, int departmentId) {
+        if (departmentId <= 0) return null;
+        if (DatabaseConnection.isAvailable()) {
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies WHERE emergency_id = ? AND department_id = ?";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, emergencyId);
+                ps.setInt(2, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return mapResultSetToEmergency(rs);
+                    }
+                }
+                return null;
+            } catch (SQLException ignored) {}
+        }
+
+        synchronized (memoryEmergencies) {
+            for (Emergency em : memoryEmergencies) {
+                if (em.getEmergencyId() == emergencyId && em.getDepartmentId() == departmentId) {
+                    return copyEmergency(em);
                 }
             }
         }
@@ -141,34 +184,87 @@ public class EmergencyStorage {
     public ArrayList<Emergency> getAllEmergencies() {
         if (DatabaseConnection.isAvailable()) {
             ArrayList<Emergency> list = new ArrayList<>();
-            String sql = "SELECT emergency_id, user_id, emergency_type, priority, location, description, affected_people, status, created_at, updated_at " +
-                         "FROM emergencies ORDER BY emergency_id DESC";
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies ORDER BY emergency_id DESC";
             try (Connection conn = DatabaseConnection.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql);
                  ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapResultSetToEmergency(rs));
                 }
-                if (!list.isEmpty()) return list;
+                return list;
             } catch (SQLException ignored) {}
         }
 
         synchronized (memoryEmergencies) {
             ArrayList<Emergency> copy = new ArrayList<>();
             for (Emergency em : memoryEmergencies) {
-                copy.add(new Emergency(em.getEmergencyId(), em.getUserId(), em.getEmergencyType(),
-                        em.getPriority(), em.getLocation(), em.getDescription(), em.getAffectedPeople(),
-                        em.getStatus(), em.getCreatedAt(), em.getUpdatedAt()));
+                copy.add(copyEmergency(em));
             }
             return copy;
         }
     }
 
+    public ArrayList<Emergency> getEmergenciesByDepartmentId(int departmentId) {
+        if (departmentId <= 0) return new ArrayList<>();
+        if (DatabaseConnection.isAvailable()) {
+            ArrayList<Emergency> list = new ArrayList<>();
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies WHERE department_id = ? ORDER BY emergency_id DESC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        list.add(mapResultSetToEmergency(rs));
+                    }
+                }
+                return list;
+            } catch (SQLException ignored) {}
+        }
+
+        ArrayList<Emergency> list = new ArrayList<>();
+        synchronized (memoryEmergencies) {
+            for (Emergency em : memoryEmergencies) {
+                if (em.getDepartmentId() == departmentId) {
+                    list.add(copyEmergency(em));
+                }
+            }
+        }
+        return list;
+    }
+
+    public ArrayList<Emergency> getEmergenciesByDepartmentAndStatus(int departmentId, EmergencyStatus status) {
+        if (departmentId <= 0 || status == null) return new ArrayList<>();
+        if (DatabaseConnection.isAvailable()) {
+            ArrayList<Emergency> list = new ArrayList<>();
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies WHERE department_id = ? AND status = ? ORDER BY emergency_id DESC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                ps.setString(2, status.name());
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        list.add(mapResultSetToEmergency(rs));
+                    }
+                }
+                return list;
+            } catch (SQLException ignored) {}
+        }
+
+        ArrayList<Emergency> list = new ArrayList<>();
+        synchronized (memoryEmergencies) {
+            for (Emergency em : memoryEmergencies) {
+                if (em.getDepartmentId() == departmentId && em.getStatus() == status) {
+                    list.add(copyEmergency(em));
+                }
+            }
+        }
+        return list;
+    }
+
     public ArrayList<Emergency> getEmergenciesByUserId(int userId) {
         if (DatabaseConnection.isAvailable()) {
             ArrayList<Emergency> list = new ArrayList<>();
-            String sql = "SELECT emergency_id, user_id, emergency_type, priority, location, description, affected_people, status, created_at, updated_at " +
-                         "FROM emergencies WHERE user_id = ? ORDER BY emergency_id DESC";
+            String sql = "SELECT " + EMERGENCY_COLUMNS + " FROM emergencies WHERE user_id = ? ORDER BY emergency_id DESC";
             try (Connection conn = DatabaseConnection.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setInt(1, userId);
@@ -177,7 +273,7 @@ public class EmergencyStorage {
                         list.add(mapResultSetToEmergency(rs));
                     }
                 }
-                if (!list.isEmpty()) return list;
+                return list;
             } catch (SQLException ignored) {}
         }
 
@@ -185,9 +281,7 @@ public class EmergencyStorage {
         synchronized (memoryEmergencies) {
             for (Emergency em : memoryEmergencies) {
                 if (em.getUserId() == userId) {
-                    list.add(new Emergency(em.getEmergencyId(), em.getUserId(), em.getEmergencyType(),
-                            em.getPriority(), em.getLocation(), em.getDescription(), em.getAffectedPeople(),
-                            em.getStatus(), em.getCreatedAt(), em.getUpdatedAt()));
+                    list.add(copyEmergency(em));
                 }
             }
         }
@@ -214,35 +308,50 @@ public class EmergencyStorage {
 
         if (DatabaseConnection.isAvailable()) {
             String selectStatusSql = "SELECT status FROM emergencies WHERE emergency_id = ?";
-            String updateSql = "UPDATE emergencies SET emergency_type = ?, priority = ?, location = ?, description = ?, " +
-                               "affected_people = ?, status = ?, updated_at = ? WHERE emergency_id = ?";
+                String updateSql = "UPDATE emergencies SET department_id = ?, emergency_type = ?, priority = ?, location = ?, description = ?, " +
+                                   "affected_people = ?, status = ?, cancellation_reason = ?, cancelled_at = ?, updated_at = ? WHERE emergency_id = ?";
 
-            try (Connection conn = DatabaseConnection.getConnection()) {
-                conn.setAutoCommit(false);
+                try (Connection conn = DatabaseConnection.getConnection()) {
+                    conn.setAutoCommit(false);
 
-                EmergencyStatus dbPrev = null;
-                try (PreparedStatement psSelect = conn.prepareStatement(selectStatusSql)) {
-                    psSelect.setInt(1, updatedEmergency.getEmergencyId());
-                    try (ResultSet rs = psSelect.executeQuery()) {
-                        if (rs.next()) {
-                            dbPrev = EmergencyStatus.valueOf(rs.getString("status"));
+                    EmergencyStatus dbPrev = null;
+                    try (PreparedStatement psSelect = conn.prepareStatement(selectStatusSql)) {
+                        psSelect.setInt(1, updatedEmergency.getEmergencyId());
+                        try (ResultSet rs = psSelect.executeQuery()) {
+                            if (rs.next()) {
+                                dbPrev = EmergencyStatus.valueOf(rs.getString("status"));
+                            }
                         }
                     }
-                }
 
-                int rowsUpdated = 0;
-                Timestamp now = Timestamp.valueOf(LocalDateTime.now());
-                try (PreparedStatement psUpdate = conn.prepareStatement(updateSql)) {
-                    psUpdate.setString(1, updatedEmergency.getEmergencyType().name());
-                    psUpdate.setString(2, updatedEmergency.getPriority().name());
-                    psUpdate.setString(3, updatedEmergency.getLocation());
-                    psUpdate.setString(4, updatedEmergency.getDescription());
-                    psUpdate.setInt(5, updatedEmergency.getAffectedPeople());
-                    psUpdate.setString(6, updatedEmergency.getStatus().name());
-                    psUpdate.setTimestamp(7, now);
-                    psUpdate.setInt(8, updatedEmergency.getEmergencyId());
-                    rowsUpdated = psUpdate.executeUpdate();
-                }
+                    int rowsUpdated = 0;
+                    Timestamp now = Timestamp.valueOf(LocalDateTime.now());
+                    try (PreparedStatement psUpdate = conn.prepareStatement(updateSql)) {
+                        if (updatedEmergency.getDepartmentId() > 0) {
+                            psUpdate.setInt(1, updatedEmergency.getDepartmentId());
+                        } else {
+                            psUpdate.setNull(1, java.sql.Types.INTEGER);
+                        }
+                        psUpdate.setString(2, updatedEmergency.getEmergencyType().name());
+                        psUpdate.setString(3, updatedEmergency.getPriority().name());
+                        psUpdate.setString(4, updatedEmergency.getLocation());
+                        psUpdate.setString(5, updatedEmergency.getDescription());
+                        psUpdate.setInt(6, updatedEmergency.getAffectedPeople());
+                        psUpdate.setString(7, updatedEmergency.getStatus().name());
+                        if (updatedEmergency.getCancellationReason() != null) {
+                            psUpdate.setString(8, updatedEmergency.getCancellationReason());
+                        } else {
+                            psUpdate.setNull(8, java.sql.Types.VARCHAR);
+                        }
+                        if (updatedEmergency.getCancelledAt() != null) {
+                            psUpdate.setTimestamp(9, Timestamp.valueOf(updatedEmergency.getCancelledAt()));
+                        } else {
+                            psUpdate.setNull(9, java.sql.Types.TIMESTAMP);
+                        }
+                        psUpdate.setTimestamp(10, now);
+                        psUpdate.setInt(11, updatedEmergency.getEmergencyId());
+                        rowsUpdated = psUpdate.executeUpdate();
+                    }
 
                 conn.commit();
 
@@ -434,6 +543,75 @@ public class EmergencyStorage {
         return history;
     }
 
+    public ArrayList<EmergencyStatusHistory> getStatusHistoryByDepartmentId(int departmentId) {
+        ArrayList<EmergencyStatusHistory> history = new ArrayList<>();
+        if (departmentId <= 0) return history;
+
+        if (DatabaseConnection.isAvailable()) {
+            String sql = "SELECT h.history_id, h.emergency_id, h.previous_status, h.new_status, h.changed_at " +
+                         "FROM emergency_status_history h " +
+                         "INNER JOIN emergencies e ON h.emergency_id = e.emergency_id " +
+                         "WHERE e.department_id = ? " +
+                         "ORDER BY h.changed_at DESC, h.history_id DESC";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, departmentId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    int lastEid = -1;
+                    EmergencyStatus lastPrev = null;
+                    EmergencyStatus lastNext = null;
+                    while (rs.next()) {
+                        int hid = rs.getInt("history_id");
+                        int eid = rs.getInt("emergency_id");
+                        EmergencyStatus prev = EmergencyStatus.valueOf(rs.getString("previous_status"));
+                        EmergencyStatus next = EmergencyStatus.valueOf(rs.getString("new_status"));
+                        Timestamp ts = rs.getTimestamp("changed_at");
+                        LocalDateTime changedAt = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
+
+                        if (eid == lastEid && prev == lastPrev && next == lastNext) {
+                            continue;
+                        }
+                        lastEid = eid;
+                        lastPrev = prev;
+                        lastNext = next;
+
+                        history.add(new EmergencyStatusHistory(hid, eid, prev, next, changedAt));
+                    }
+                }
+                return history;
+            } catch (SQLException ignored) {}
+        }
+
+        java.util.Set<Integer> deptEmergencyIds = new java.util.HashSet<>();
+        synchronized (memoryEmergencies) {
+            for (Emergency em : memoryEmergencies) {
+                if (em.getDepartmentId() == departmentId) {
+                    deptEmergencyIds.add(em.getEmergencyId());
+                }
+            }
+        }
+
+        synchronized (memoryHistory) {
+            int lastEid = -1;
+            EmergencyStatus lastPrev = null;
+            EmergencyStatus lastNext = null;
+            for (int i = memoryHistory.size() - 1; i >= 0; i--) {
+                EmergencyStatusHistory h = memoryHistory.get(i);
+                if (!deptEmergencyIds.contains(h.getEmergencyId())) {
+                    continue;
+                }
+                if (h.getEmergencyId() == lastEid && h.getPreviousStatus() == lastPrev && h.getNewStatus() == lastNext) {
+                    continue;
+                }
+                lastEid = h.getEmergencyId();
+                lastPrev = h.getPreviousStatus();
+                lastNext = h.getNewStatus();
+                history.add(h);
+            }
+        }
+        return history;
+    }
+
     public synchronized boolean removeEmergency(int emergencyId) {
         boolean removedFromMemory = false;
         synchronized (memoryEmergencies) {
@@ -458,21 +636,69 @@ public class EmergencyStorage {
         return removedFromMemory;
     }
 
+    public synchronized boolean updateEmergencyDetails(int emergencyId, int userId, String location, String description, int affectedPeople) {
+        LocalDateTime now = LocalDateTime.now();
+        boolean updatedInMemory = false;
+
+        synchronized (memoryEmergencies) {
+            for (Emergency current : memoryEmergencies) {
+                if (current.getEmergencyId() == emergencyId
+                        && current.getUserId() == userId
+                        && current.getStatus() == EmergencyStatus.REQUESTED) {
+                    current.setLocation(location);
+                    current.setDescription(description);
+                    current.setAffectedPeople(affectedPeople);
+                    current.setUpdatedAt(now);
+                    updatedInMemory = true;
+                    break;
+                }
+            }
+        }
+
+        if (DatabaseConnection.isAvailable()) {
+            String sql = "UPDATE emergencies SET location = ?, description = ?, affected_people = ?, updated_at = ? " +
+                         "WHERE emergency_id = ? AND user_id = ? AND status = 'REQUESTED'";
+            try (Connection conn = DatabaseConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, location);
+                ps.setString(2, description);
+                ps.setInt(3, affectedPeople);
+                ps.setTimestamp(4, Timestamp.valueOf(now));
+                ps.setInt(5, emergencyId);
+                ps.setInt(6, userId);
+                return ps.executeUpdate() > 0;
+            } catch (SQLException ignored) {}
+        }
+
+        return updatedInMemory;
+    }
+
+    private Emergency copyEmergency(Emergency em) {
+        return new Emergency(em.getEmergencyId(), em.getUserId(), em.getDepartmentId(), em.getEmergencyType(),
+                em.getPriority(), em.getLocation(), em.getDescription(), em.getAffectedPeople(),
+                em.getStatus(), em.getCancellationReason(), em.getCancelledAt(), em.getCreatedAt(), em.getUpdatedAt());
+    }
+
     private Emergency mapResultSetToEmergency(ResultSet rs) throws SQLException {
         int id = rs.getInt("emergency_id");
         int userId = rs.getInt("user_id");
+        int departmentId = rs.getInt("department_id");
         EmergencyType type = EmergencyType.valueOf(rs.getString("emergency_type"));
         PriorityLevel priority = PriorityLevel.valueOf(rs.getString("priority"));
         String location = rs.getString("location");
         String description = rs.getString("description");
         int affectedPeople = rs.getInt("affected_people");
         EmergencyStatus status = EmergencyStatus.valueOf(rs.getString("status"));
+        String cancellationReason = rs.getString("cancellation_reason");
+        Timestamp cancelledTs = rs.getTimestamp("cancelled_at");
         Timestamp createdTs = rs.getTimestamp("created_at");
         Timestamp updatedTs = rs.getTimestamp("updated_at");
 
+        LocalDateTime cancelledAt = cancelledTs != null ? cancelledTs.toLocalDateTime() : null;
         LocalDateTime createdAt = createdTs != null ? createdTs.toLocalDateTime() : LocalDateTime.now();
         LocalDateTime updatedAt = updatedTs != null ? updatedTs.toLocalDateTime() : LocalDateTime.now();
 
-        return new Emergency(id, userId, type, priority, location, description, affectedPeople, status, createdAt, updatedAt);
+        return new Emergency(id, userId, departmentId, type, priority, location, description,
+                affectedPeople, status, cancellationReason, cancelledAt, createdAt, updatedAt);
     }
 }

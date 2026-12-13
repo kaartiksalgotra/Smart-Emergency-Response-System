@@ -1,7 +1,7 @@
 <component name="libraryTable">
   <library name="mysql-connector">
     <CLASSES>
-      <root url="jar://$PROJECT_DIR$/ERAS-New/lib/mysql-connector-j-26.10.0.jar!/" />
+      <root url="jar://$PROJECT_DIR$/lib/mysql-connector-j-26.10.0.jar!/" />
     </CLASSES>
     <JAVADOC />
     <SOURCES />

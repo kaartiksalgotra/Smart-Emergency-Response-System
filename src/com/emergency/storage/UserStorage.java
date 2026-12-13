@@ -23,9 +23,15 @@ import java.util.List;
 public final class UserStorage {
 
     private final List<User> memoryUsers = Collections.synchronizedList(new ArrayList<>());
+    private final DepartmentStorage departmentStorage;
     private int nextUserId = 1;
 
     public UserStorage() {
+        this(new DepartmentStorage());
+    }
+
+    public UserStorage(DepartmentStorage departmentStorage) {
+        this.departmentStorage = departmentStorage != null ? departmentStorage : new DepartmentStorage();
         if (DatabaseConnection.isAvailable()) {
             seedDefaultUsers();
         } else {
@@ -37,13 +43,16 @@ public final class UserStorage {
         if (memoryUsers.isEmpty()) {
             String adminSalt = PasswordUtil.generateSalt();
             String adminHash = PasswordUtil.hashPassword("Admin123", adminSalt);
-            memoryUsers.add(new User(1, "ADMIN001", "System Admin", "admin@emergency.com",
-                    "9876543210", adminHash, adminSalt, UserRole.ADMIN, LocalDateTime.now()));
+            User defaultAdmin = new User(1, "ADMIN001", "System Admin", "admin@emergency.com",
+                    "9876543210", adminHash, adminSalt, UserRole.ADMIN,
+                    DepartmentStorage.DEPT_AMBULANCE, "Hospital / Ambulance Service", LocalDateTime.now());
+            memoryUsers.add(defaultAdmin);
+            departmentStorage.assignAdminToDepartment(1, DepartmentStorage.DEPT_AMBULANCE);
 
             String userSalt = PasswordUtil.generateSalt();
             String userHash = PasswordUtil.hashPassword("User123", userSalt);
             memoryUsers.add(new User(2, "USER001", "Citizen User", "user@emergency.com",
-                    "9123456780", userHash, userSalt, UserRole.USER, LocalDateTime.now()));
+                    "9123456780", userHash, userSalt, UserRole.USER, 0, null, LocalDateTime.now()));
             nextUserId = 3;
         }
     }
@@ -57,8 +66,10 @@ public final class UserStorage {
             if (rs.next() && rs.getInt(1) == 0) {
                 String adminSalt = PasswordUtil.generateSalt();
                 String adminHash = PasswordUtil.hashPassword("Admin123", adminSalt);
-                addUser(new User(0, "ADMIN001", "System Admin", "admin@emergency.com",
-                        "9876543210", adminHash, adminSalt, UserRole.ADMIN));
+                User defaultAdmin = new User(0, "ADMIN001", "System Admin", "admin@emergency.com",
+                        "9876543210", adminHash, adminSalt, UserRole.ADMIN,
+                        DepartmentStorage.DEPT_AMBULANCE, "Hospital / Ambulance Service", LocalDateTime.now());
+                addUser(defaultAdmin);
 
                 String userSalt = PasswordUtil.generateSalt();
                 String userHash = PasswordUtil.hashPassword("User123", userSalt);
@@ -140,13 +151,26 @@ public final class UserStorage {
                 System.err.println("Warning: Could not persist user to database: " + e.getMessage());
             }
         }
+
+        if (user.getRole() == UserRole.ADMIN && user.getDepartmentId() > 0) {
+            departmentStorage.assignAdminToDepartment(user.getUserId(), user.getDepartmentId());
+            if (user.getDepartmentName() == null || user.getDepartmentName().isEmpty()) {
+                com.emergency.model.ServiceDepartment dept = departmentStorage.findDepartmentById(user.getDepartmentId());
+                if (dept != null) {
+                    user.setDepartmentName(dept.getDepartmentName());
+                }
+            }
+        }
     }
 
     public User findUserById(int userId) {
         if (DatabaseConnection.isAvailable()) {
-            String sql = "SELECT user_id, user_code, name, email, phone, password_hash, password_salt, role, created_at "
-                    +
-                    "FROM users WHERE user_id = ?";
+            String sql = "SELECT u.user_id, u.user_code, u.name, u.email, u.phone, u.password_hash, u.password_salt, u.role, u.created_at, "
+                    + "asa.department_id, sd.department_name "
+                    + "FROM users u "
+                    + "LEFT JOIN admin_service_assignments asa ON u.user_id = asa.user_id "
+                    + "LEFT JOIN service_departments sd ON asa.department_id = sd.department_id "
+                    + "WHERE u.user_id = ?";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setInt(1, userId);
@@ -161,8 +185,10 @@ public final class UserStorage {
 
         synchronized (memoryUsers) {
             for (User u : memoryUsers) {
-                if (u.getUserId() == userId)
+                if (u.getUserId() == userId) {
+                    populateMemoryDepartment(u);
                     return u;
+                }
             }
         }
         return null;
@@ -172,9 +198,12 @@ public final class UserStorage {
         if (email == null)
             return null;
         if (DatabaseConnection.isAvailable()) {
-            String sql = "SELECT user_id, user_code, name, email, phone, password_hash, password_salt, role, created_at "
-                    +
-                    "FROM users WHERE LOWER(email) = LOWER(?)";
+            String sql = "SELECT u.user_id, u.user_code, u.name, u.email, u.phone, u.password_hash, u.password_salt, u.role, u.created_at, "
+                    + "asa.department_id, sd.department_name "
+                    + "FROM users u "
+                    + "LEFT JOIN admin_service_assignments asa ON u.user_id = asa.user_id "
+                    + "LEFT JOIN service_departments sd ON asa.department_id = sd.department_id "
+                    + "WHERE LOWER(u.email) = LOWER(?)";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, email.trim());
@@ -190,6 +219,7 @@ public final class UserStorage {
         synchronized (memoryUsers) {
             for (User u : memoryUsers) {
                 if (u.getEmail() != null && u.getEmail().equalsIgnoreCase(email.trim())) {
+                    populateMemoryDepartment(u);
                     return u;
                 }
             }
@@ -203,9 +233,12 @@ public final class UserStorage {
         String query = identifier.trim();
 
         if (DatabaseConnection.isAvailable()) {
-            String sql = "SELECT user_id, user_code, name, email, phone, password_hash, password_salt, role, created_at FROM users "
-                    +
-                    "WHERE LOWER(email) = LOWER(?) OR LOWER(user_code) = LOWER(?) OR CAST(user_id AS CHAR) = ?";
+            String sql = "SELECT u.user_id, u.user_code, u.name, u.email, u.phone, u.password_hash, u.password_salt, u.role, u.created_at, "
+                    + "asa.department_id, sd.department_name "
+                    + "FROM users u "
+                    + "LEFT JOIN admin_service_assignments asa ON u.user_id = asa.user_id "
+                    + "LEFT JOIN service_departments sd ON asa.department_id = sd.department_id "
+                    + "WHERE LOWER(u.email) = LOWER(?) OR LOWER(u.user_code) = LOWER(?) OR CAST(u.user_id AS CHAR) = ?";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, query);
@@ -225,6 +258,7 @@ public final class UserStorage {
                 if ((u.getEmail() != null && u.getEmail().equalsIgnoreCase(query)) ||
                         (u.getUserCode() != null && u.getUserCode().equalsIgnoreCase(query)) ||
                         String.valueOf(u.getUserId()).equals(query)) {
+                    populateMemoryDepartment(u);
                     return u;
                 }
             }
@@ -235,9 +269,12 @@ public final class UserStorage {
     public ArrayList<User> getAllUsers() {
         if (DatabaseConnection.isAvailable()) {
             ArrayList<User> list = new ArrayList<>();
-            String sql = "SELECT user_id, user_code, name, email, phone, password_hash, password_salt, role, created_at "
-                    +
-                    "FROM users ORDER BY user_id ASC";
+            String sql = "SELECT u.user_id, u.user_code, u.name, u.email, u.phone, u.password_hash, u.password_salt, u.role, u.created_at, "
+                    + "asa.department_id, sd.department_name "
+                    + "FROM users u "
+                    + "LEFT JOIN admin_service_assignments asa ON u.user_id = asa.user_id "
+                    + "LEFT JOIN service_departments sd ON asa.department_id = sd.department_id "
+                    + "ORDER BY u.user_id ASC";
             try (Connection conn = DatabaseConnection.getConnection();
                     PreparedStatement ps = conn.prepareStatement(sql);
                     ResultSet rs = ps.executeQuery()) {
@@ -251,6 +288,9 @@ public final class UserStorage {
         }
 
         synchronized (memoryUsers) {
+            for (User u : memoryUsers) {
+                populateMemoryDepartment(u);
+            }
             return new ArrayList<>(memoryUsers);
         }
     }
@@ -273,6 +313,23 @@ public final class UserStorage {
         return removedFromMemory;
     }
 
+    private void populateMemoryDepartment(User user) {
+        if (user != null && user.getRole() == UserRole.ADMIN) {
+            if (user.getDepartmentId() <= 0) {
+                int deptId = departmentStorage.getDepartmentIdByAdminUserId(user.getUserId());
+                if (deptId > 0) {
+                    user.setDepartmentId(deptId);
+                }
+            }
+            if (user.getDepartmentId() > 0 && (user.getDepartmentName() == null || user.getDepartmentName().isEmpty())) {
+                com.emergency.model.ServiceDepartment dept = departmentStorage.findDepartmentById(user.getDepartmentId());
+                if (dept != null) {
+                    user.setDepartmentName(dept.getDepartmentName());
+                }
+            }
+        }
+    }
+
     private User mapResultSetToUser(ResultSet rs) throws SQLException {
         int id = rs.getInt("user_id");
         String code = rs.getString("user_code");
@@ -283,8 +340,10 @@ public final class UserStorage {
         String salt = rs.getString("password_salt");
         String roleStr = rs.getString("role");
         UserRole role = UserRole.valueOf(roleStr);
+        int deptId = rs.getInt("department_id");
+        String deptName = rs.getString("department_name");
         Timestamp ts = rs.getTimestamp("created_at");
         LocalDateTime created = ts != null ? ts.toLocalDateTime() : LocalDateTime.now();
-        return new User(id, code, name, email, phone, hash, salt, role, created);
+        return new User(id, code, name, email, phone, hash, salt, role, deptId, deptName, created);
     }
 }

@@ -13,23 +13,23 @@ public class User {
     private String passwordHash;
     private String passwordSalt;
     private UserRole role;
+    private int departmentId;
+    private String departmentName;
     private LocalDateTime createdAt;
 
     public User(int userId, String userCode, String name, String email, String phone,
                 String passwordHash, String passwordSalt, UserRole role) {
-        this.userId = userId;
-        this.userCode = userCode;
-        this.name = name;
-        this.email = email;
-        this.phone = phone;
-        this.passwordHash = passwordHash;
-        this.passwordSalt = passwordSalt;
-        this.role = role;
-        this.createdAt = LocalDateTime.now();
+        this(userId, userCode, name, email, phone, passwordHash, passwordSalt, role, 0, null, LocalDateTime.now());
     }
 
     public User(int userId, String userCode, String name, String email, String phone,
                 String passwordHash, String passwordSalt, UserRole role, LocalDateTime createdAt) {
+        this(userId, userCode, name, email, phone, passwordHash, passwordSalt, role, 0, null, createdAt);
+    }
+
+    public User(int userId, String userCode, String name, String email, String phone,
+                String passwordHash, String passwordSalt, UserRole role, int departmentId,
+                String departmentName, LocalDateTime createdAt) {
         this.userId = userId;
         this.userCode = userCode;
         this.name = name;
@@ -38,6 +38,8 @@ public class User {
         this.passwordHash = passwordHash;
         this.passwordSalt = passwordSalt;
         this.role = role;
+        this.departmentId = departmentId;
+        this.departmentName = departmentName;
         this.createdAt = createdAt != null ? createdAt : LocalDateTime.now();
     }
 
@@ -70,6 +72,12 @@ public class User {
 
     public UserRole getRole() { return role; }
     public void setRole(UserRole role) { this.role = role; }
+
+    public int getDepartmentId() { return departmentId; }
+    public void setDepartmentId(int departmentId) { this.departmentId = departmentId; }
+
+    public String getDepartmentName() { return departmentName; }
+    public void setDepartmentName(String departmentName) { this.departmentName = departmentName; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
